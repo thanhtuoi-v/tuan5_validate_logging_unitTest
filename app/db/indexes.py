@@ -16,6 +16,9 @@ async def create_indexes():
         )
         logger.info("Created text index for title field")
         
+        await vod_collection.create_index([("movie_id", 1)], unique=True)
+        logger.info("Created unique index for movie_id field")
+        
         # Index cho sort theo release_year
         await vod_collection.create_index([("release_year", -1)])
         logger.info("Created index for release_year field")
