@@ -32,7 +32,5 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="VOD Service API", lifespan=lifespan)
 
 # Include routers
-app.include_router(vod_router, prefix="/api/v1", tags=["VODs"])
-app.include_router(crawler_router, prefix="/api/v1", tags=["Crawler"])
-
 app.include_router(vod_router, prefix="/api/v1", tags=["VOD"])
+app.include_router(crawler_router, prefix="/api/v1", tags=["Crawler"])

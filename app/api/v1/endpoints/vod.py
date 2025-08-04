@@ -1,16 +1,18 @@
 from fastapi import APIRouter, HTTPException, status, Response, Query
-from typing import List, Optional
-from app.schemas.vod import VodCreate, VodResponse, VodUpdate
+from typing import List, Optional, Dict, Any
+from app.schemas.vod import VodCreate, VodResponse, VodUpdate, PaginatedResponse, VodListResponse
 import app.crud.vod as crud_vod
 from app.utils.cache import get_or_set_cache
 from app.core.logging import get_logger
 from app.db.indexes import create_indexes, get_indexes
+from app.services.detail_enricher import CrawlerDetailMovie
+
 
 
 router = APIRouter()
 logger = get_logger(__name__)
 
-@router.get("/vods", response_model=List[VodResponse])
+@router.get("/vods", response_model=PaginatedResponse[VodListResponse])
 async def read_vods(
     search: Optional[str] = Query(None, description="Tìm kiếm theo tên video"),
     page: int = Query(1, ge=1, description="Số trang"),
@@ -26,7 +28,7 @@ async def read_vods(
         else:
             logger.info(f"Fetching VODs (page: {page}, limit: {limit})")
             
-        async def fetch(): 
+        async def fetch_movies(): 
             result = await crud_vod.list_vods(search=search, limit=limit, skip=skip, sort_by=sort_by)
             log_msg = f"Fetched {len(result)} VODs from database (page: {page})"
             if search:
@@ -34,17 +36,32 @@ async def read_vods(
             logger.debug(log_msg)
             return result
         
-        # Cache key bao gồm pagination params
-        cache_key = f"vods:search:{search}:page:{page}:limit:{limit}:sort:{sort_by}" if search else f"vods:all:page:{page}:limit:{limit}:sort:{sort_by}"
+        async def fetch_total():
+            return await crud_vod.count_vods(search=search)
         
+        # Cache key bao gồm pagination params
+        cache_key_movies = f"vods:search:{search}:page:{page}:limit:{limit}:sort:{sort_by}" if search else f"vods:all:page:{page}:limit:{limit}:sort:{sort_by}"
+        cache_key_total = f"vods:total:search:{search}" if search else "vods:total"
+
         # Cache TTL khác nhau: search ngắn hơn, list normal lâu hơn
         ttl = 300 if not search else 120  # 5 phút vs 2 phút
-        result = await get_or_set_cache(cache_key, fetch, ttl=ttl)
-        log_msg = f"Retrieved {len(result)} VODs"
+
+        # Fetch both movies and total count
+        movies = await get_or_set_cache(cache_key_movies, fetch_movies, ttl=ttl)
+        total = await get_or_set_cache(cache_key_total, fetch_total, ttl=ttl)
+
+        log_msg = f"Retrieved {len(movies)} VODs from {total} total"
         if search:
             log_msg += f" matching '{search}'"
         logger.info(log_msg)
-        return result
+
+        # Return PaginatedResponse
+        return PaginatedResponse.create(
+            items=movies,
+            total=total,
+            page=page,
+            limit=limit
+        )
     except Exception as e:
         logger.error(f"Failed to fetch VODs: {str(e)}", exc_info=True)
         raise 
@@ -54,7 +71,9 @@ async def read_vods(
 async def read_doc(vod_id:str):
     try:
         logger.info(f"Fetching VOD with ID: {vod_id}")
-        vod = await crud_vod.get_vod(vod_id)
+        movie_details = CrawlerDetailMovie()
+        vod = await movie_details.crawl_movie_details(vod_id)
+        # vod = await crud_vod.get_vod(vod_id)
         if not vod:
             logger.warning(f"VOD not found: {vod_id}")
             raise HTTPException(status_code=404, detail="VOD not found")
@@ -65,8 +84,6 @@ async def read_doc(vod_id:str):
     except Exception as e:
         logger.error(f"Error fetching VOD {vod_id}: {str(e)}", exc_info=True)
         raise
-
-        
 
 @router.post("/vods", response_model=VodResponse, status_code=status.HTTP_201_CREATED)
 async def create_vod(v: VodCreate):

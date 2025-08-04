@@ -2,13 +2,13 @@ from typing import List
 from bson import ObjectId
 from pymongo import ReturnDocument
 import app.db.mongodb as db
-from app.schemas.vod import VodCreate, VodUpdate, VodResponse
+from app.schemas.vod import VodCreate, VodUpdate, VodResponse, VodListResponse
 from app.utils.data_utils import normalize_release_date
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 
-async def list_vods(search: str = None, limit: int = 10, skip: int = 0, sort_by: str = "release_year") -> List[VodResponse]:
+async def list_vods(search: str = None, limit: int = 10, skip: int = 0, sort_by: str = "release_year") -> List[VodListResponse]:
     try:
         # Tạo filter query
         filter_query = {}
@@ -28,12 +28,22 @@ async def list_vods(search: str = None, limit: int = 10, skip: int = 0, sort_by:
         elif sort_by == "title":
             sort_criteria.append(("title", 1))
         
-        # Execute query với pagination
-        cursor = db.vod_collection.find(filter_query).sort(sort_criteria).skip(skip).limit(limit)
+        # Projection để chỉ lấy các field cần thiết cho list view
+        projection = {
+            "title": 1,
+            "genre": 1,
+            "age_rating": 1,
+            "release_year": 1,
+            "duration": 1,
+            "movie_id": 1  
+        }
+        
+        # Execute query với pagination và projection
+        cursor = db.vod_collection.find(filter_query, projection).sort(sort_criteria).skip(skip).limit(limit)
         
         results = []
         async for doc in cursor:
-            results.append(VodResponse(**doc))
+            results.append(VodListResponse(**doc))
         
         log_msg = f"Database returned {len(results)} VODs (limit: {limit}, skip: {skip})"
         if search:
@@ -63,7 +73,7 @@ async def count_vods(search: str = None) -> int:
 
 async def get_vod(vod_id: str) -> VodResponse | None:
     try:
-        doc = await db.vod_collection.find_one({"_id": ObjectId(vod_id)})
+        doc = await db.vod_collection.find_one({"movie_id": vod_id})
         if doc:
             logger.debug(f"Found VOD in database: {vod_id}")
             return VodResponse(**doc)
@@ -90,7 +100,8 @@ async def update_vod(vod_id: str, v: VodUpdate) -> VodResponse | None:
     try:
         data = {k: x for k, x in v.model_dump().items() if x is not None}
         doc = await db.vod_collection.find_one_and_update(
-            {"_id": ObjectId(vod_id)},
+            {"movie_id": vod_id},
+            # {"_id": ObjectId(vod_id)},
             {"$set": data},
             return_document=ReturnDocument.AFTER
         )
@@ -106,7 +117,8 @@ async def update_vod(vod_id: str, v: VodUpdate) -> VodResponse | None:
 
 async def delete_vod(vod_id: str) -> bool:
     try:
-        res = await db.vod_collection.delete_one({"_id": ObjectId(vod_id)})
+        # res = await db.vod_collection.delete_one({"_id": ObjectId(vod_id)})
+        res = await db.vod_collection.delete_one({"movie_id": vod_id})
         success = res.deleted_count == 1
         if success:
             logger.debug(f"VOD deleted: {vod_id}")
