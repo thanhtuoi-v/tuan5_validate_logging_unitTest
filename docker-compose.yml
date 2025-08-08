@@ -9,24 +9,12 @@ services:
     ports:
       - "8000:8000"
     depends_on:
-      - mongodb
       - redis
     networks:
       - backend
     restart: always
     volumes:
       - .:/app  
-
-  mongodb:
-    image: mongo:7
-    container_name: mongodb
-    ports:
-      - "27017:27017"
-    volumes:
-      - mongo_data:/data/db
-    networks:
-      - backend
-    restart: always
 
   redis:
     image: redis:7
@@ -36,9 +24,6 @@ services:
     networks:
       - backend
     restart: always
-
-volumes:
-  mongo_data:
 
 networks:
   backend:
