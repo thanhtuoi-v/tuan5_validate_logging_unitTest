@@ -17,23 +17,25 @@ def test_objectid_str_rejects_other_types():
 
 def test_vodcreate_with_valid_data():
     data = {
+        "movie_id": "test_movie_123",
         "title": "My Movie",
         "description": "A valid description",
         "url": "https://vod.com",
         "tags": ["tag1", "tag2"],
-        "release_date": "2023-12-31",
+        "release_year": "2023",
         "duration": 90,
-        "genres": ["Action"]
+        "genre": ["Action"]
     }
     m = VodCreate(**data)
+    assert m.movie_id == "test_movie_123"
     assert m.title == "My Movie"
-    assert isinstance(m.release_date, date)
     assert m.tags == ["tag1", "tag2"]
     assert m.duration == 90
     assert m.genres == ["Action"]
 
 def test_vodcreate_rejects_invalid():
     bad = {
+        "movie_id": "test_123",
         "title": "T", 
         "url": "ftp://nope", 
         "tags": ["valid", "  "],  
@@ -50,6 +52,7 @@ def test_vodcreate_rejects_invalid():
 
 def test_vodcreate_rejects_duration():
     data = {
+        "movie_id": "test_123",
         "title": "Valid Title",
         "url": "http://vod.com",
         "duration": -10,  # < 0
@@ -61,8 +64,8 @@ def test_vodcreate_rejects_duration():
 
 
 def test_vodbase_title_length_constraints():
-    too_short = {"title": "Hi", "url": "http://vod.com"}
-    too_long = {"title": "X" * 101, "url": "http://vod.com"}
+    too_short = {"movie_id": "test_123", "title": "Hi", "url": "http://vod.com"}
+    too_long = {"movie_id": "test_123", "title": "X" * 101, "url": "http://vod.com"}
     for payload in (too_short, too_long):
         with pytest.raises(ValidationError):
             VodBase(**payload)
@@ -70,11 +73,13 @@ def test_vodbase_title_length_constraints():
 def test_vodresponse_serializes_id_and_date():
     oid = ObjectId()
     base = {
+        "_id": oid,
+        "movie_id": "test_movie_123",
         "title": "Movie",
         "url": "http://example.com",
         "tags": [],
     }
-    resp = VodResponse(_id=oid, **base)
+    resp = VodResponse(**base)
     assert resp.id == str(oid)
     dumped = resp.model_dump(by_alias=True)
     assert dumped["_id"] == str(oid)
@@ -93,9 +98,12 @@ def test_vodresponse_serializes_id_and_date():
 
 
 def test_vodcreate_rejects_description_too_long():
-    data = {"title": "Valid Title", 
-            "url": "http://vod.com", 
-            "description": "A" * 501}
+    data = {
+        "movie_id": "test_123",
+        "title": "Valid Title", 
+        "url": "http://vod.com", 
+        "description": "A" * 501
+    }
     with pytest.raises(ValidationError) as exc:
         VodCreate(**data)
     err = exc.value.errors()[0]

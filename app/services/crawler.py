@@ -42,6 +42,8 @@ class CrawlerService:
         """Initialize crawler with metrics tracking"""
         self.status = {
             "total_pages": 0,
+            "start_page": 1,
+            "end_page": 1,
             "processed_pages": 0,
             "failed_pages": 0,
             "total_movies": 0,
@@ -62,6 +64,8 @@ class CrawlerService:
         """Reset crawler status to idle"""
         self.status = {
             "total_pages": 0,
+            "start_page": 1,
+            "end_page": 1,
             "processed_pages": 0,
             "failed_pages": 0,
             "total_movies": 0,
@@ -74,13 +78,15 @@ class CrawlerService:
             "errors": []
         }
     
-    async def crawl_movies_api(self, max_pages: int = 5) -> Dict[str, Any]:
+    async def crawl_movies_api(self, max_pages: int = 5, start_page: int = 1) -> Dict[str, Any]:
         try:
-            self._start_crawling(max_pages)
-            logger.info(f"Starting to crawl {max_pages} pages from API")
+            # Calculate actual total pages to process
+            total_pages = max_pages - start_page + 1
+            self._start_crawling(total_pages, start_page, max_pages)
+            logger.info(f"Starting to crawl from page {start_page} to {max_pages} (total: {total_pages} pages)")
             
             async with httpx.AsyncClient(timeout=self.TIMEOUT) as client:
-                for page in range(1, max_pages + 1):
+                for page in range(start_page, max_pages + 1):
                     success = await self._process_page(client, page)
                     self._update_processed_pages(success)
                     
@@ -89,7 +95,7 @@ class CrawlerService:
                         await asyncio.sleep(self.DELAY_BETWEEN_REQUESTS)
             
             self._complete_crawling()
-            logger.info(f"Crawling completed. Pages: {self.status['processed_pages']}/{max_pages}")
+            logger.info(f"Crawling completed. Pages: {self.status['processed_pages']}/{total_pages} (from page {start_page} to {max_pages})")
             
             return {
                 "success": True,
@@ -253,12 +259,15 @@ class CrawlerService:
     
         
     # Metrics tracking methods
-    def _start_crawling(self, total_pages: int):
+    def _start_crawling(self, total_pages: int, start_page: int = 1, end_page: int = None):
         """Start crawling session"""
         self.status.update({
             "status": "running",
             "start_time": datetime.now().isoformat(),
             "total_pages": total_pages,
+            "start_page": start_page,
+            "end_page": end_page or (start_page + total_pages - 1),
+            "current_page": start_page,
             "processed_pages": 0,
             "failed_pages": 0,
             "total_movies": 0,

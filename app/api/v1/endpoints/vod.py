@@ -1,12 +1,13 @@
 from fastapi import APIRouter, HTTPException, status, Response, Query
 from typing import List, Optional, Dict, Any
+import json
 from app.schemas.vod import VodCreate, VodResponse, VodUpdate, PaginatedResponse, VodListResponse
 import app.crud.vod as crud_vod
 from app.utils.cache import get_or_set_cache
 from app.core.logging import get_logger
 from app.db.indexes import create_indexes, get_indexes
 from app.services.detail_enricher import CrawlerDetailMovie
-
+from app.db.redis_client import redis_client
 
 
 router = APIRouter()
@@ -47,8 +48,17 @@ async def read_vods(
         ttl = 300 if not search else 120  # 5 phút vs 2 phút
 
         # Fetch both movies and total count
-        movies = await get_or_set_cache(cache_key_movies, fetch_movies, ttl=ttl)
+        movies_data = await get_or_set_cache(cache_key_movies, fetch_movies, ttl=ttl)
         total = await get_or_set_cache(cache_key_total, fetch_total, ttl=ttl)
+
+        # Convert raw data to VodListResponse if from cache
+        if isinstance(movies_data, list) and len(movies_data) > 0:
+            if isinstance(movies_data[0], dict):
+                movies = [VodListResponse(**item) for item in movies_data]
+            else:
+                movies = movies_data  
+        else:
+            movies = movies_data
 
         log_msg = f"Retrieved {len(movies)} VODs from {total} total"
         if search:
@@ -65,6 +75,60 @@ async def read_vods(
     except Exception as e:
         logger.error(f"Failed to fetch VODs: {str(e)}", exc_info=True)
         raise 
+
+
+@router.get("/vods/latest", response_model=PaginatedResponse[VodListResponse])
+async def get_latest_vods_from_cache(
+    limit: int = Query(20, ge=1, le=20, description="Số phim mới nhất")
+):
+    """
+    Lấy danh sách phim mới nhất từ Redis cache (real-time updated by Change Stream)
+    """
+    try:
+        logger.info(f"Fetching {limit} latest movies from Redis cache")
+        
+        async def fetch_latest_movies():
+            """Fallback function để lấy từ MongoDB nếu Redis empty"""
+            result = await crud_vod.list_vods(limit=limit, skip=0, sort_by="release_year")
+            logger.info(f"Fallback: Retrieved {len(result)} movies from MongoDB")
+            return result
+        
+       
+        cache_key = "movies:latest"
+        ttl = 3600  # 1 hour TTL
+        
+        cached_data = await get_or_set_cache(cache_key, fetch_latest_movies, ttl)
+        
+        # Handle different data types from cache vs database
+        if isinstance(cached_data, list) and len(cached_data) > 0:
+            # Check if data is from cache (dict) or database (VodListResponse)
+            if isinstance(cached_data[0], dict):
+                # Data from Redis cache - convert to VodListResponse
+                limited_movies = cached_data[:limit]
+                movies = [VodListResponse(**item) for item in limited_movies]
+                total = len(cached_data)
+                logger.info(f"Retrieved {len(movies)} movies from Redis cache")
+            else:
+                # Data from MongoDB fallback - already VodListResponse
+                limited_movies = cached_data[:limit]
+                movies = limited_movies
+                total = len(cached_data)
+                logger.info(f"Retrieved {len(movies)} movies from MongoDB fallback")
+        else:
+            movies = []
+            total = 0
+            logger.info("No movies found")
+        
+        return PaginatedResponse.create(
+            items=movies,
+            total=total,
+            page=1,
+            limit=limit
+        )
+            
+    except Exception as e:
+        logger.error(f"Error fetching latest movies: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Failed to fetch latest movies")
 
 
 @router.get("/vods/{vod_id}",response_model=VodResponse)

@@ -14,6 +14,7 @@ logger = get_logger(__name__)
 async def start_crawling(
     background_tasks: BackgroundTasks,
     max_pages: int = 10,
+    start_page: int = 1,
     crawler: CrawlerService = Depends(get_crawler_service)
 ):
     """
@@ -34,15 +35,34 @@ async def start_crawling(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="max_pages must be between 1 and 50"
             )
+            
+        # Validate start_page
+        if start_page < 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="start_page must be at least 1"
+            )
+            
+        # Validate range logic
+        if start_page > max_pages:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="start_page cannot be greater than max_pages"
+            )
         
-        # Start crawling trong background
-        background_tasks.add_task(crawler.crawl_movies_api, max_pages)
+        # Start crawling trong background với start_page
+        background_tasks.add_task(crawler.crawl_movies_api, max_pages, start_page)
         
-        logger.info(f"Started crawling {max_pages} pages from rophim.me API in background")
+        # Calculate total pages to crawl
+        total_pages = max_pages - start_page + 1
+        
+        logger.info(f"Started crawling from page {start_page} to {max_pages} from rophim.me API in background")
         
         return {
             "message": f"Started crawling {max_pages} pages from rophim.me API",
+            "start_page": start_page,
             "max_pages": max_pages,
+            "total_pages": total_pages,
             "status": "started",
             "api_endpoint": "rophim.me"
         }
